@@ -1,0 +1,10 @@
+const fs = require("fs");
+let s = fs.readFileSync("prisma/schema.prisma", "utf8");
+s = s.replace('@@index([questionId, optionKey], { map: "q_option_key_idx", unique: true })', '@@unique([questionId, optionKey], map: "q_option_key_idx")');
+s = s.replace('@@index([mockTestId, position], { map: "mtq_position_idx" })', '@@index([mockTestId, position], map: "mtq_position_idx")');
+s = s.replace('@@index([attemptId, questionId], { map: "resp_attempt_q_idx", unique: true })', '@@unique([attemptId, questionId], map: "resp_attempt_q_idx")');
+s = s.replace('@@index([userId], { unique: true })', '@@unique([userId])');
+s = s.replace('@@index([userId, questionId], { map: "bookmark_user_q_idx", unique: true })', '@@unique([userId, questionId], map: "bookmark_user_q_idx")');
+s = s.replace('@@index([name, subjectId], { map: "topic_name_subject_idx" })', '@@index([name, subjectId], map: "topic_name_subject_idx")');
+fs.writeFileSync("prisma/schema.prisma", s);
+console.log("done");

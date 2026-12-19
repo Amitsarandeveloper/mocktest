@@ -1,0 +1,452 @@
+// prisma/schema.prisma
+// Run: npx prisma migrate dev --name init
+// Requires DATABASE_URL (PostgreSQL/Supabase) in .env
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  STUDENT
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  OTHER
+}
+
+enum QuestionStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum ImportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ImportBatchStatus {
+  UPLOADED
+  ANALYZING
+  EXTRACTING
+  VALIDATING
+  IMPORTING
+  COMPLETED
+  FAILED
+  PARTIAL
+}
+
+enum FileFormat {
+  DOCX
+  TXT
+  CSV
+  XLSX
+  JSON
+  PDF
+  UNKNOWN
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  COMPLETED
+  SUBMITTED
+  AUTO_SUBMITTED
+  ABANDONED
+}
+
+enum SyncStatus {
+  IDLE
+  SYNCING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String?
+  role          Role      @default(STUDENT)
+  passwordHash  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  attempts      TestAttempt[]
+  bookmarks     Bookmark[]
+  driveConnection DriveConnection?
+  importedFiles ImportedFile[]
+  importBatches ImportBatch[]
+  sessions      Session[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+}
+
+model Subject {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  code        String?
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  topics      Topic[]
+  exams       Exam[]
+
+  @@index([name])
+}
+
+model Topic {
+  id          String   @id @default(uuid())
+  name        String
+  subjectId   String
+  subject     Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  description String?
+  createdAt   DateTime @default(now())
+
+  questions   Question[]
+
+  @@index([subjectId])
+  @@index([name, subjectId], map: "topic_name_subject_idx")
+}
+
+model Exam {
+  id          String   @id @default(uuid())
+  title       String
+  course      String   @default("Mass Communication")
+  year        Int?
+  durationMin Int      @default(120)
+  totalQuestions Int   @default(0)
+  maxMarks    Int      @default(0)
+  positiveMarks Int    @default(1)
+  negativeMarks Int    @default(0)
+  unattemptedMarks Int  @default(0)
+  markingPolicy String  @default("question") // question | test | mixed
+  language    String   @default("both") // en | hi | both
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subjectId   String?
+  subject     Subject?  @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+
+  mockTests   MockTest[]
+  questions   Question[]
+
+  @@index([subjectId])
+  @@index([isActive])
+}
+
+model Question {
+  id              String         @id @default(uuid())
+  questionType    QuestionType   @default(MULTIPLE_CHOICE)
+  questionEn      String
+  questionHi      String?
+  solutionEn      String?
+  solutionHi      String?
+  positiveMarks   Int            @default(1)
+  negativeMarks   Int            @default(0)
+  status          QuestionStatus @default(PENDING_REVIEW)
+  difficulty      String?        // easy | medium | hard
+  sourceFile      String?        // original file name
+  sourceFileId    String?        // imported_files.id
+  importStatus    ImportStatus   @default(PENDING)
+  approvalStatus  ApprovalStatus @default(PENDING)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  topicId         String?
+  topic           Topic?         @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  examId          String?
+  exam            Exam?          @relation(fields: [examId], references: [id], onDelete: SetNull)
+
+  // Source tracking fields
+  sourceFileType  String?        // DOCX | PDF | TXT | CSV | XLSX | JSON
+  sourcePageNumber Int?          // page number in original document
+  originalQuestionNumber Int?    // question number in original document
+  sourceSection   String?        // section/chapter in original document
+  sourcePosition  String?        // paragraph/table reference
+  sourceTextReference String?   // text snippet reference
+  importBatchId   String?        // import_batches.id
+  importBatch     ImportBatch?   @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  importedAt      DateTime       @default(now())
+
+  options         QuestionOption[]
+  responses       StudentResponse[]
+  importedFile    ImportedFile?  @relation(fields: [sourceFileId], references: [id])
+  mockTestQuestions MockTestQuestion[]
+  bookmarks       Bookmark[]
+
+  @@index([topicId])
+  @@index([examId])
+  @@index([status])
+  @@index([approvalStatus])
+  @@index([questionType])
+  @@index([importBatchId])
+  @@index([sourceFileId])
+  @@index([sourcePageNumber])
+}
+
+model QuestionOption {
+  id        String @id @default(uuid())
+  question  Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  questionId String
+  optionKey  String   // A | B | C | D
+  optionTextEn String
+  optionTextHi String?
+  isCorrect  Boolean  @default(false)
+  order     Int      @default(0)
+
+  @@index([questionId])
+  @@unique([questionId, optionKey], map: "q_option_key_idx")
+}
+
+model MockTest {
+  id          String   @id @default(uuid())
+  title       String
+  description String?
+  examId      String?
+  exam        Exam?    @relation(fields: [examId], references: [id], onDelete: SetNull)
+  durationMin Int      @default(120)
+  totalQuestions Int   @default(0)
+  maxMarks    Int      @default(0)
+  positiveMarks Int    @default(1)
+  negativeMarks Int    @default(0)
+  unattemptedMarks Int  @default(0)
+  markingPolicy String  @default("question")
+  language    String   @default("both")
+  isPublished Boolean  @default(false)
+  sourceFile  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  questions   MockTestQuestion[]
+  attempts    TestAttempt[]
+
+  @@index([examId])
+  @@index([isPublished])
+  @@index([createdAt])
+}
+
+model MockTestQuestion {
+  id             String @id @default(uuid())
+  mockTest       MockTest @relation(fields: [mockTestId], references: [id], onDelete: Cascade)
+  mockTestId     String
+  question       Question @relation(fields: [questionId], references: [id])
+  questionId     String
+  position       Int
+  optionOrder    Json?   // shuffled option key order
+  positiveMarks  Int     @default(1) // override at test level
+  negativeMarks  Int     @default(0)
+
+  @@index([mockTestId])
+  @@index([questionId])
+  @@index([mockTestId, position], map: "mtq_position_idx")
+}
+
+model TestAttempt {
+  id            String        @id @default(uuid())
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        String
+  mockTest      MockTest      @relation(fields: [mockTestId], references: [id])
+  mockTestId    String
+  configSnapshot Json           // exam config at attempt time
+  startedAt     DateTime      @default(now())
+  deadlineAt    DateTime?     // server-authoritative deadline
+  submittedAt   DateTime?
+  status        AttemptStatus @default(IN_PROGRESS)
+  timeLeftSec   Int?          // persisted deadline for offline
+  score         Int?
+  maxScore      Int?
+  correctCount  Int?
+  incorrectCount Int?
+  unattemptedCount Int?
+  percentage    Float?
+  accuracy      Float?
+  timeTakenSec  Int?
+  offline       Boolean       @default(false)
+  synced        Boolean       @default(false)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  responses     StudentResponse[]
+
+  @@index([userId])
+  @@index([mockTestId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model StudentResponse {
+  id             String @id @default(uuid())
+  attempt        TestAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attemptId      String
+  question       Question @relation(fields: [questionId], references: [id])
+  questionId     String
+  selectedOption String?   // A | B | C | D | null
+  isCorrect      Boolean?
+  marksAwarded   Int       @default(0)
+  timeSpentSec   Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([attemptId])
+  @@index([questionId])
+  @@unique([attemptId, questionId], map: "resp_attempt_q_idx")
+}
+
+model DriveConnection {
+  id            String   @id @default(uuid())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        String
+  accessToken   String   // encrypted
+  refreshToken  String   // encrypted
+  expiresAt     DateTime
+  sourceFolderId String?
+  sourceFolderName String?
+  autoPublish   Boolean  @default(false)
+  lastSyncAt    DateTime?
+  syncStatus    SyncStatus @default(IDLE)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId])
+}
+
+model ImportedFile {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  batch       ImportBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  batchId     String?
+  fileName    String
+  fileFormat  FileFormat
+  sourceFileType String?   // DOCX | PDF | TXT | CSV | XLSX | JSON
+  fileSize    Int?
+  source      String   // local | drive
+  driveFileId String?
+  totalDetected Int    @default(0)
+  totalValid  Int      @default(0)
+  totalInvalid Int     @default(0)
+  totalPending Int     @default(0)
+  status      ImportStatus @default(PENDING)
+  errorMessage String?
+  importedAt  DateTime @default(now())
+
+  questions   Question[]
+  errors      ImportError[]
+  jobs        ImportJob[]
+
+  @@index([userId])
+  @@index([batchId])
+  @@index([source])
+  @@index([status])
+}
+
+model ImportError {
+  id          String   @id @default(uuid())
+  importedFile ImportedFile @relation(fields: [importedFileId], references: [id], onDelete: Cascade)
+  importedFileId String
+  rowIndex    Int?
+  message     String
+  severity    String   // error | warning
+  createdAt   DateTime @default(now())
+
+  @@index([importedFileId])
+}
+
+model Bookmark {
+  id        String @id @default(uuid())
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  question  Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  questionId String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([questionId])
+  @@unique([userId, questionId], map: "bookmark_user_q_idx")
+}
+
+model ImportBatch {
+  id          String   @id @default(uuid())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
+  batchName   String   // e.g. filename or user-provided name
+  status      ImportBatchStatus @default(UPLOADED)
+  totalFiles  Int      @default(1)
+  processedFiles Int    @default(0)
+  totalQuestionsDetected Int   @default(0)
+  totalQuestionsValid Int    @default(0)
+  totalQuestionsInvalid Int   @default(0)
+  totalQuestionsImported Int   @default(0)
+  processingStartAt DateTime?
+  processingEndAt   DateTime?
+  errorMessage String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  files       ImportedFile[]
+  jobs        ImportJob[]
+  questions   Question[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model ImportJob {
+  id          String   @id @default(uuid())
+  batch       ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batchId     String
+  importedFile ImportedFile @relation(fields: [importedFileId], references: [id], onDelete: Cascade)
+  importedFileId String
+  fileName    String
+  fileFormat  FileFormat
+  status      ImportBatchStatus @default(UPLOADED)
+  pagesProcessed Int      @default(0)
+  totalPages  Int?
+  questionsDetected Int   @default(0)
+  questionsValid Int    @default(0)
+  questionsInvalid Int   @default(0)
+  questionsImported Int   @default(0)
+  progressPct Int       @default(0) // 0-100
+  currentStage String   // upload | analyzing | extracting | validating | importing
+  errorMessage String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([batchId])
+  @@index([importedFileId])
+  @@index([status])
+  @@index([createdAt])
+}
